@@ -2,8 +2,9 @@ import asyncio
 import os
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
+from time import perf_counter
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from .batching import Batcher, Encoder
@@ -48,14 +49,16 @@ class EmbedResponse(BaseModel):
     embedding: list[float]
 
 
-def create_app(settings: Settings | None = None, encoder: Encoder | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, encoder: Encoder | None = None, *, measure: bool = False
+) -> FastAPI:
     settings = settings if settings is not None else Settings.from_env()
     batch_size = settings.max_batch_size if settings.mode == "batch" else 1
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         encode = encoder if encoder is not None else load_encoder(settings.cpu_threads)
-        batcher = Batcher(batch_size, settings.max_wait_ms, settings.queue_capacity)
+        batcher = Batcher(batch_size, settings.max_wait_ms, settings.queue_capacity, measure=measure)
         app.state.batcher = batcher
         worker = asyncio.create_task(batcher.run(encode))
         try:
@@ -69,11 +72,25 @@ def create_app(settings: Settings | None = None, encoder: Encoder | None = None)
     app = FastAPI(lifespan=lifespan, openapi_url=None)
 
     @app.post("/embed")
-    async def embed(request: EmbedRequest) -> EmbedResponse:
+    async def embed(request: EmbedRequest, response: Response) -> EmbedResponse:
         try:
-            result = app.state.batcher.submit(request.text)
+            job = app.state.batcher.submit(request.text)
         except asyncio.QueueFull:
             raise HTTPException(status_code=503, detail=QUEUE_FULL) from None
-        return EmbedResponse(embedding=await result)
+        vector = await job.result
+        if job.timing is not None:
+            timing = job.timing
+            phases = {
+                "queue": job.dequeued_at - job.queued_at,
+                "batch_wait": timing.dispatched_at - job.dequeued_at,
+                "executor_wait": timing.encode_started_at - timing.dispatched_at,
+                "inference": timing.encode_finished_at - timing.encode_started_at,
+                "server": perf_counter() - job.queued_at,
+            }
+            response.headers["Server-Timing"] = ", ".join(
+                f"{name};dur={seconds * 1000:.6f}" for name, seconds in phases.items()
+            )
+            response.headers["X-BatchBench-Batch"] = f"{timing.number}:{timing.size}:{timing.trigger}"
+        return EmbedResponse(embedding=vector)
 
     return app
