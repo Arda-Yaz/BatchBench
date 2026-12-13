@@ -10,6 +10,8 @@ With [uv](https://docs.astral.sh/uv/) installed, run the benchmark from the repo
 uv run --python 3.12 --extra model python -m batchbench.benchmark
 ```
 
+Append `--repeats 4` to replay each traffic pattern four times per mode. The benchmark alternates which mode runs first and prints one row per run, traffic pattern, and mode.
+
 Set `BATCHBENCH_MODE` to `single` (default) or `batch` to choose the mode for the standalone endpoint.
 
 ```sh

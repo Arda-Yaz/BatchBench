@@ -1,9 +1,11 @@
+import argparse
 import asyncio
 import math
 import platform
 import socket
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from itertools import product
 from time import perf_counter
 
 import httpx
@@ -96,7 +98,7 @@ def percentile(latencies: list[float], fraction: float) -> str:
     return f"{latencies[math.ceil(fraction * len(latencies)) - 1]:.2f}"
 
 
-async def benchmark() -> None:
+async def benchmark(repeats: int = 1) -> None:
     import torch
 
     settings = Settings()
@@ -108,21 +110,27 @@ async def benchmark() -> None:
     print(f"Model revision {REVISION}")
     print(f"Threads {settings.cpu_threads}, queue {settings.queue_capacity}, "
           f"max batch {settings.max_batch_size}, max wait {settings.max_wait_ms} ms")
-    print("| Traffic | Mode | Offered | OK | OK req/s | p50 ms | p95 ms | Rejected |", flush=True)
-    print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |", flush=True)
+    print("| Run | Traffic | Mode | Offered | OK | OK req/s | p50 ms | p95 ms | Rejected |", flush=True)
+    print("| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |", flush=True)
     limits = httpx.Limits(max_connections=None, max_keepalive_connections=64)
-    for traffic, arrivals in TRAFFIC.items():
-        for mode in ("single", "batch"):
+    for run in range(1, repeats + 1):
+        modes = ("single", "batch") if run % 2 else ("batch", "single")
+        for (traffic, arrivals), mode in product(TRAFFIC.items(), modes):
             async with serve(replace(settings, mode=mode), encoder) as url:
                 async with httpx.AsyncClient(base_url=url, limits=limits, trust_env=False) as client:
                     if await embed(client, TEXTS[0]) is None:
                         raise RuntimeError("Warm-up request was rejected")
                     latencies, rejected, elapsed = await replay(client, arrivals)
             ok = len(latencies)
-            print(f"| {traffic} | {mode} | {ok + rejected} | {ok} | {ok / elapsed:.2f} | "
+            print(f"| {run} | {traffic} | {mode} | {ok + rejected} | {ok} | {ok / elapsed:.2f} | "
                   f"{percentile(latencies, 0.50)} | {percentile(latencies, 0.95)} | {rejected} |",
                   flush=True)
 
 
 if __name__ == "__main__":
-    asyncio.run(benchmark())
+    parser = argparse.ArgumentParser(description="Compare single and batched CPU embedding inference.")
+    parser.add_argument("--repeats", type=int, default=1, help="runs per traffic pattern and mode (default: 1)")
+    args = parser.parse_args()
+    if args.repeats < 1:
+        parser.error("--repeats must be at least 1")
+    asyncio.run(benchmark(args.repeats))
