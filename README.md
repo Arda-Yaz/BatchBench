@@ -26,16 +26,16 @@ Each mode receives the same fixed texts at the same scheduled offsets over loopb
 
 Throughput counts HTTP 200 responses per second from the first scheduled arrival until the last response finishes, including gaps between arrivals. Nearest-rank p50 and p95 use successful requests from HTTP client send through response decoding. Rejections count queue-full HTTP 503 responses.
 
-Measured on 2026-12-13 on an AMD Ryzen 5 7600 (Windows 11, Python 3.12.14, PyTorch 2.7.1+cpu).
+Measured on 2026-12-13 on an AMD Ryzen 5 7600 (Windows 11, Python 3.12.14, PyTorch 2.7.1+cpu) with `--repeats 4`. Throughput and latency columns show medians of the four run-level values. Request counts are per run, with ranges where they varied.
 
 | Traffic | Mode | Offered | OK | OK req/s | p50 ms | p95 ms | Rejected |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| sparse | single | 32 | 32 | 12.72 | 11.98 | 14.76 | 0 |
-| sparse | batch | 32 | 32 | 12.65 | 26.30 | 28.94 | 0 |
-| burst | single | 256 | 89 | 45.05 | 940.17 | 1532.24 | 167 |
-| burst | batch | 256 | 243 | 90.06 | 787.89 | 2117.97 | 13 |
+| sparse | single | 32 | 32 | 12.82 | 14.06 | 16.25 | 0 |
+| sparse | batch | 32 | 32 | 12.72 | 27.41 | 30.32 | 0 |
+| burst | single | 256 | 126–138 | 26.70 | 2612.40 | 4308.20 | 118–130 |
+| burst | batch | 256 | 256 | 52.29 | 2275.63 | 4348.15 | 0 |
 
-Batching added 14.32 ms to sparse p50. In the burst run it doubled successful throughput and rejected 154 fewer requests. Burst p95 rose from 1.53 s to 2.12 s, with percentiles calculated over the requests each mode accepted.
+Batching raised median sparse p50 from 14.06 to 27.41 ms. During bursts, it nearly doubled successful throughput and accepted all 256 requests in every run. Median burst p95 was 4.31 s in single mode and 4.35 s in batch mode.
 
 ## Tests
 
